@@ -13,7 +13,9 @@
     "provision": "node --env-file-if-exists=.env scripts/provision.js",
     "demo": "node --env-file-if-exists=.env scripts/demo.js",
     "soak": "node --env-file-if-exists=.env scripts/simulate.js 300 --paced",
-    "timers": "TEST_REAL_TIMERS=1 node --test --test-name-pattern=\"wall clock\" test/api.test.js"
+    "timers": "TEST_REAL_TIMERS=1 node --test --test-name-pattern=\"wall clock\" test/api.test.js",
+    "build:edge": "node edge/build.js",
+    "test:edge": "npm run build:edge && node edge/check.js"
   },
   "dependencies": {
     "@fastify/jwt": "^10.2.10",
@@ -21,5 +23,9 @@
     "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
     "fastify": "^5.12.10"
+  },
+  "devDependencies": {
+    "ajv": "^8.21.0",
+    "esbuild": "^0.28.2"
   }
 }

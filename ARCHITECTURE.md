@@ -1,5 +1,29 @@
 # Tomato Live architecture
 
+The [live evaluation API](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site) runs on a public Cloudflare Worker with D1. The Docker build remains runnable independently. Both expose the same REST and SSE contract, share [order rules](src/domain.js), [input schemas](src/schemas.js), route planning and support classification, and use database-side assignment guards.
+
+## Hosted Worker and D1
+
+```mermaid
+flowchart LR
+  Client[Customer, restaurant or rider] -->|HTTPS| API[Worker API]
+  API -->|Commit READY with due time| DB[(D1)]
+  API -.->|waitUntil| W[Background dispatcher]
+  W -->|Read due orders and reserve slots| DB
+  DB -->|History and current positions| Stream[SSE reader]
+  Stream -->|Updates| Client
+```
+
+The [hosted schema](edge/drizzle/0000_tomato.sql) stores actors and orders. Each rider ping updates one indexed actor row with coordinates, a unit vector and a receipt timestamp. After limiting candidates by latitude, the [dispatcher](edge/dispatch.js) orders them by the dot product of their unit vectors with the restaurant vector. This ranks points by great-circle distance, including across the date line.
+
+An order carries its own queue and payment fields. Unique constraints cover the customer and idempotency key pair, payment event ID and current offer ID. The READY write sets an indexed `due` timestamp. A background task consumes due work in small batches. A conditional SQL update chooses an eligible rider, counts active and unexpired reservations and writes `held_by`, `offer_id`, expiry and the next check together. Concurrent workers recheck the order state and due timestamp inside the write. Acceptance verifies the owner, current offer, database time and last ping, sets `rider_id` and clears the timer. Terminal transitions release `held_by`.
+
+Requests wake the dispatcher through `waitUntil`. There is no dedicated process during idle periods. If a deadline passes without activity, the database clock still rejects late accepts, and the next rider ping, offer poll or relevant order activity wakes the queue. Normal rider pings arrive every five seconds. Client rate counters are local to one Worker isolate.
+
+The [SSE handler](edge/tracking.js) reads current state and a short per-order lifecycle log from D1. This lets clients on different Worker instances observe rapid transitions, with the latest stored rider position. Reconnect after 40 reads for a continuing delivery. The stream ends on delivery, cancellation or token expiry. D1 capacity and provider availability limit this deployment. The local load measurements in the README cover the Docker and native design.
+
+## Docker and native architecture
+
 A single Node.js process serves the HTTP API and server-sent events (SSE). A separate worker thread owns dispatch. Both use a SQLite database on persistent local storage. The worker and API each open their own connection.
 
 ## Request and event flow
@@ -26,7 +50,7 @@ flowchart LR
 
 The API validates request schemas, authenticates JWTs and checks the actor's current role and resource ownership. The webhook authenticates the raw payment bytes with HMAC-SHA256. The optional evaluation endpoint provisions test actors and never issues admin tokens.
 
-## Data model
+## Docker data model
 
 The [SQL schema](src/schema.sql) defines all tables, indexes and triggers. IDs exposed to clients are strings. The spatial index uses an internal integer key. Times are Unix milliseconds unless a webhook signature explicitly uses seconds.
 

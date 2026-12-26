@@ -13,6 +13,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm run test:edge
       - run: npm test
         env:
           TEST_REAL_TIMERS: '1'

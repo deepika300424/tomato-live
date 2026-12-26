@@ -1,4 +1,4 @@
-import { check } from './orders.js'
+import { check } from './domain.js'
 import { snapshot } from './tracking.js'
 import { onlineMs } from './geo.js'
 
@@ -33,7 +33,7 @@ const models = Object.entries(examples).map(([intent, phrases]) => {
   }
   return { intent, counts, size: words.length }
 })
-function classify(text) {
+export function classify(text) {
   const known = tokens(text).filter(w => vocabulary.has(w))
   if (!known.length) return 'other'
   const scores = models.map(({ intent, counts, size }) => ({
@@ -43,7 +43,7 @@ function classify(text) {
   return scores.sort((a, b) => b.score - a.score)[0].intent
 }
 
-function diagnose(order, sql) {
+export function diagnose(order, offer) {
   const reason = (code, detail) => ({ code, detail })
   if (order.status === 'PLACED') return order.paid
     ? reason('RESTAURANT_CONFIRMATION', 'The restaurant has not accepted the paid order yet.')
@@ -51,16 +51,23 @@ function diagnose(order, sql) {
   if (order.status === 'ACCEPTED') return reason('PREPARATION', 'The restaurant has not marked the food ready.')
   if (order.status === 'CANCELLED' || order.status === 'DELIVERED') return reason('CLOSED', 'This order is closed.')
   if (!order.rider_id) {
-    const now = Date.now()
-    const offer = sql(`SELECT 1 FROM offers f JOIN actors a ON a.id=f.rider_id
-      WHERE f.order_id=? AND f.state='PENDING' AND f.expires>? AND a.seen>?`)
-      .get(order.id, now, now - onlineMs)
     return offer ? reason('OFFER_PENDING', 'A rider has an offer and has not accepted yet.')
       : reason('DISPATCH_PENDING', 'The food is ready and a rider has not been assigned.')
   }
   if (!order.rider_online) return reason('STALE_LOCATION', 'The last rider update is at least a minute old.')
   if (order.status === 'READY') return reason('AWAITING_PICKUP', 'A rider is assigned. Pickup has not been recorded.')
   return reason('IN_TRANSIT', 'The rider has picked up the order. No specific delay cause is confirmed.')
+}
+
+function pending(sql, id) {
+  const now = Date.now()
+  return sql(`SELECT 1 FROM offers f JOIN actors a ON a.id=f.rider_id
+    WHERE f.order_id=? AND f.state='PENDING' AND f.expires>? AND a.seen>?`)
+    .get(id, now, now - onlineMs)
+}
+
+function delayFor(sql, order) {
+  return diagnose(order, order.status === 'READY' && !order.rider_id && pending(sql, order.id))
 }
 
 export function ask({ sql, orders }, user, { question, order_id }) {
@@ -76,7 +83,7 @@ export function ask({ sql, orders }, user, { question, order_id }) {
   const tools = {
     getOrder: () => orders.read(order_id, user),
     getTracking: row => snapshot(sql, row),
-    classifyDelay: order => diagnose(order, sql)
+    classifyDelay: order => delayFor(sql, order)
   }
   function call(name, input) {
     const result = tools[name](input)
@@ -85,6 +92,11 @@ export function ask({ sql, orders }, user, { question, order_id }) {
   }
   const order = call('getTracking', call('getOrder'))
   const delay = call('classifyDelay', order)
+  return formatAnswer(order, delay, intent, toolCalls)
+}
+
+export function formatAnswer(order, delay, intent, toolCalls) {
+  const order_id = order.id
   const facts = ['Order ' + order.id + ' is ' + order.status + '.', delay.detail]
   if (intent === 'delay' && delay.code !== 'CLOSED') {
     facts.push('Time since the last order update is about ' + Math.floor((Date.now() - order.updated_at) / 60_000) + ' min.')
@@ -112,7 +124,7 @@ export function delayReport(sql) {
     WHERE o.status IN ('PLACED','ACCEPTED','READY','PICKED_UP')
     ORDER BY o.updated_at,o.id LIMIT 100`).all(now - onlineMs)
   return { orders: rows.map(row => ({
-    order_id: row.id, status: row.status, delay_reason: diagnose(row, sql).code,
+    order_id: row.id, status: row.status, delay_reason: delayFor(sql, row).code,
     age_seconds: Math.max(0, Math.floor((now - row.updated_at) / 1000))
   })) }
 }

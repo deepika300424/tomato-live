@@ -6,7 +6,7 @@ async function call(path, actor, body, headers = {}) {
   const response = await fetch(base + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'content-type': 'application/json', ...actor && { authorization: 'Bearer ' + actor.token }, ...headers },
-    body: JSON.stringify(body), signal: AbortSignal.timeout(5000)
+    body: JSON.stringify(body), signal: AbortSignal.timeout(15000)
   })
   if (!response.ok) throw new Error(path + ' ' + await response.text())
   return response.json()
@@ -22,7 +22,7 @@ const { id, total } = await call('/orders', customer, { restaurant_id: store.id,
 const path = '/orders/' + id
 console.log('Following order', id)
 const stream = await fetch(base + path + '/track', {
-  headers: { authorization: 'Bearer ' + customer.token }, signal: AbortSignal.timeout(20000)
+  headers: { authorization: 'Bearer ' + customer.token }, signal: AbortSignal.timeout(60000)
 })
 if (!stream.ok) throw new Error(await stream.text())
 async function follow() {

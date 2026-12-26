@@ -2,7 +2,19 @@
 
 [![API checks](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml/badge.svg)](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml)
 
-A backend for paid food orders, nearby rider dispatch and live delivery tracking. One Node.js service runs Fastify, an independent dispatch worker thread and an SSE gateway. SQLite stores orders, the durable dispatch queue and the latest rider positions on one local volume.
+**Live API** · [https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site) · [Swagger UI](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/docs) · [Health](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/health)
+
+Tomato Live handles paid food orders, nearby rider dispatch and live delivery tracking. The public evaluation service runs as a Worker with a persistent D1 database. The Docker version runs Fastify with a dispatch thread and SQLite. Both use the same schemas, order rules, route planner, support classifier and tool names.
+
+## Try the live API
+
+Open the live URL in a private browser window. The documentation, health check and evaluation actor endpoint are public. Protected operations use the test JWTs described under [test logins](#test-logins). Use synthetic order data only. The payment key is a public test fixture.
+
+From a clean checkout, this example runs a complete paid order and prints live tracking events. It requires Node.js 22.18+ and leaves a completed evaluation order on the server.
+
+```sh
+BASE_URL=https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site npm run demo
+```
 
 [Architecture and data model](ARCHITECTURE.md) · [Environment template](.env.example) · [Test logins](#test-logins) · [Verification](#verification) · [AI usage log](#ai-usage-log)
 
@@ -12,14 +24,14 @@ A backend for paid food orders, nearby rider dispatch and live delivery tracking
 |---|---|---|
 | M1 Authentication | Implemented | Four JWT roles, resource ownership, schema validation and uniform errors |
 | M2 Order lifecycle | Implemented | Scoped idempotency keys, guarded transitions and cancellation rules |
-| M3 Location ingestion | Implemented | Latest rider position, R*Tree search and 60-second freshness cutoff |
+| M3 Location ingestion | Implemented | Latest rider position, indexed proximity search and 60-second freshness cutoff |
 | M4 Asynchronous dispatch | Implemented | Persistent queue, nearest eligible rider, timed offers and transactional capacity holds |
 | M5 Tracking | Implemented | Authenticated SSE snapshots, movement and route-based ETA |
 | M6 Payments | Implemented for the mock provider | Signed raw body, timestamp, amount and replay checks |
 | M7 Support | Implemented for English tracking and delay questions | Local intent classifier, authorized tool calls and an admin delay report |
 | G1 and G2 | Implemented | Concurrency tests and a simulator with 200 orders and 100 moving riders |
 | Bonuses | Implemented | Combined stops, surge radius and rate limiting |
-| Deployment | Local Docker verified | Optional hosting template provided. No public service is configured by this repository alone. |
+| Deployment | Public Worker and local Docker verified | Public Swagger UI, signed checkout and live tracking tested from a signed-out client. |
 
 ## Run locally
 
@@ -59,7 +71,7 @@ All protected calls use `Authorization: Bearer <token>`. Send JSON with `Content
 
 ### Test logins
 
-With `ENABLE_EVAL=true`, open [Swagger UI](http://127.0.0.1:3107/docs) and run `POST /api/eval/actors` without authentication. Use this body in **Try it out**.
+Open [public Swagger UI](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/docs) or run locally with `ENABLE_EVAL=true` and open [local Swagger UI](http://127.0.0.1:3107/docs) and run `POST /api/eval/actors` without authentication. Use this body in **Try it out**.
 
 ```json
 {"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}
@@ -68,7 +80,7 @@ With `ENABLE_EVAL=true`, open [Swagger UI](http://127.0.0.1:3107/docs) and run `
 The same request works from a terminal.
 
 ```sh
-curl -fsS http://127.0.0.1:3107/api/eval/actors \
+curl -fsS https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/api/eval/actors \
   -H 'Content-Type: application/json' \
   -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
 ```
@@ -84,7 +96,7 @@ Use **Authorize** in Swagger UI and paste the raw token for the current role. Sw
 
 Each array in the response contains objects with `id` and a 24-hour JWT `token`. Riders also have `capacity`. The first restaurant is at the reference point. Customers default to about 1.1 km away. Riders start offline until they ping. Coordinates are numeric decimal degrees.
 
-A trusted operator can provision any of the four roles, including the admin excluded from the public evaluation endpoint. This command uses the server's database and JWT secret. Keep its output private.
+The public hook does not issue admin tokens. In Docker or native development, a trusted operator can provision any role, including admin. This command uses the server's database and JWT secret. Keep its output private.
 
 ```sh
 docker compose exec api npm run provision -- admin 12.97 77.59
@@ -138,7 +150,7 @@ Cancellation releases pending or active slots. Delivered and cancelled orders ar
 
 ```sh
 curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" \
-  "http://127.0.0.1:3107/api/orders/$ORDER_ID/track"
+  "https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/api/orders/$ORDER_ID/track"
 ```
 
 Each SSE `update` contains a full JSON order snapshot. The stream sends an immediate snapshot, changes after committed writes and a refresh every 10 seconds. Reconnect for current state. Slow readers are disconnected. Terminal snapshots omit the rider location and close the stream. The ETA uses great-circle distance times 1.3, 6 m/s travel speed, 90 seconds per pickup and 30 seconds per handoff. An unassigned order or stale location has a null ETA. A delivered order has zero remaining seconds.
@@ -161,7 +173,7 @@ Reasons include pending payment, restaurant confirmation, preparation, pending d
 
 The READY update and dispatch job commit together. A separate worker chooses the nearest eligible rider. A pending offer reserves capacity before acceptance. The database permits just one live offer per order. Acceptance checks the deadline inside the transaction, so a late accept returns 409 even if the worker has yet to expire the record.
 
-See [the architecture walkthrough](ARCHITECTURE.md#dispatch-and-race-safety) for the exact transaction boundaries, retry behavior and offline handling. The current design uses one API host and a persistent SQLite volume.
+See [the architecture walkthrough](ARCHITECTURE.md#dispatch-and-race-safety) for the exact transaction boundaries, retry behavior and offline handling. The public Worker uses an indexed due timestamp on the order and asynchronous background work after requests. The Docker service runs a continuous loop on one host with a persistent SQLite volume.
 
 ## Verification
 
@@ -169,6 +181,7 @@ Run `npm ci` on the host first. The checks use temporary databases and local HTT
 
 | Command | What it verifies |
 |---|---|
+| `npm run test:edge` | Build the public Worker and exercise its handlers on a SQLite adapter with a temporary in-memory database |
 | `npm test` | API contract, permissions, payment replay, order transitions, geo search, restart recovery, streaming, support and concurrency |
 | `npm run timers` | Real elapsed 30-second offer expiry, late rejection, reassignment, 60-second offline cutoff and recovery |
 | `npm run simulate` | Burst of 200 orders with 100 moving riders |
@@ -183,6 +196,14 @@ One local paced run completed all 300 deliveries and verified 300 streams in 113
 
 To exercise a separate running server, set `BASE_URL=http://127.0.0.1:3107` for the simulator. Use a clean evaluation instance with the matching webhook secret. This mode creates persistent data and already-online riders may receive offers.
 
+The [public smoke test](edge/live-check.js) checks a 30-second offer timeout, fallback to a second rider and competing accepts. On an evaluation service you control, set `BASE_URL` and `WEBHOOK_SECRET`, then run `node edge/live-check.js`. This writes test records. The load figures above were measured locally.
+
+## Public deployment
+
+The [Worker source](edge/api.js) and [migration](edge/drizzle/0000_tomato.sql) are in this repository. Run `npm run build:edge` to generate `edge/out/worker/index.js` and `edge/out/drizzle/`. Deploy the module to a Workers-compatible runtime with a D1 binding named `DB`. Apply the migration once, set a private `JWT_SECRET`, and configure `ENABLE_EVAL` and `WEBHOOK_SECRET` as described below. The public service is published through Sites, independently of GitHub CI.
+
+The hosted stream reads persisted snapshots and a short lifecycle history. Each SSE connection closes after 40 reads or when the order finishes. Reconnect to get current state on a long delivery. The durable dispatch queue is drained by background tasks on activity, including rider pings and offer polls. If the whole service is idle, the next activity resumes pending work. Expired offers cannot be accepted during this gap.
+
 ## Deployment settings
 
 | Variable | Purpose |
@@ -193,10 +214,10 @@ To exercise a separate running server, set `BASE_URL=http://127.0.0.1:3107` for 
 | `HOST`, `PORT` | Native defaults are `127.0.0.1` and `3107`. Compose publishes only on loopback. |
 | `DB_PATH` | SQLite file on local persistent storage. |
 
-For a hosted evaluation, mount a writable volume at `/data` for the container's node user, set the variables above and proxy HTTPS to port 3107 with SSE buffering disabled. Keep the test webhook secret and actor hook confined to evaluation. Before handling real orders, disable the hook and replace the public payment secret.
+For a Docker deployment on another host, mount a writable volume at `/data` for the container's node user, set the variables above and proxy HTTPS to port 3107 with SSE buffering disabled. Keep the test webhook secret and actor hook confined to evaluation. Before handling real orders, disable the hook and replace the public payment secret.
 
 
-### Optional hosted evaluation
+### Optional alternative Docker hosting
 
 [render.yaml](render.yaml) is an optional [Render Blueprint](https://render.com/docs/blueprint-spec) for a Docker web service in Singapore with a 1 GB disk mounted at `/data`. Applying it creates [billable resources](https://render.com/pricing). The template generates a JWT signing key, disables automatic service deploys and prompts for `WEBHOOK_SECRET`. For evaluation only, enter the public mock value specified in the payment section. Keep the service at one instance and preserve the volume across restarts.
 
@@ -209,5 +230,6 @@ After a deployment, use the provider-assigned HTTPS origin. In a private browser
 | 26 Dec 2026 | OpenAI Codex | Generated the backend from the supplied brief in an empty workspace, including the Fastify routes, SQLite schema, dispatch worker, tracking gateway, support classifier, simulator, tests and Docker setup. Ran the integration suite, the delivery demo and load simulations. |
 | 26 Dec 2026 | OpenAI Codex | Reviewed the implementation, reproduced errors and changed actor validation, item identity, payment handling, rider freshness and stream handling. Added multi-connection race tests, real-time deadline checks, the paced simulator and CI jobs. |
 | 26 Dec 2026 | OpenAI Codex | Prepared this README, the architecture diagrams and deployment template. Checked the Git history for credentials, validated the Blueprint schema and verified the local documentation in a fresh browser session. |
+| 26 Dec 2026 | OpenAI Codex | Adapted the API for a public Worker with D1 storage, shared the order rules and support logic, added Worker checks, published the service and tested the public documentation, payments and live delivery flow. |
 
 The running support endpoint uses the local classifier in [src/support.js](src/support.js). It requires no hosted AI account. Its recorded tool names are `getOrder`, `getTracking` and `classifyDelay`.

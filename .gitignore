@@ -5,3 +5,6 @@ data/
 *.log
 .DS_Store
 coverage/
+
+.site-tomato/
+edge/out/

@@ -5,6 +5,10 @@ export function route(sql, rider, location) {
   const jobs = sql(`SELECT o.id,o.status,o.lat,o.lng,a.lat AS pickup_lat,a.lng AS pickup_lng
     FROM orders o JOIN actors a ON a.id=o.restaurant_id
     WHERE o.rider_id=? AND o.status IN ('READY','PICKED_UP') ORDER BY o.created_at`).all(rider)
+  return planStops(jobs, location)
+}
+
+export function planStops(jobs, location) {
   const stops = []
   let previous = location
   let seconds = 0
