@@ -14,7 +14,8 @@ async function call(path, actor, payload, code=200, headers={}) {
   assert.equal(response.status,code,path+' expected '+code+', got '+response.status)
   return response.json()
 }
-const near={lat:22.57,lng:88.36}
+// Separate repeated runs so a preceding test's online riders cannot compete.
+const near={lat:22.57,lng:88.36+Math.random()*3}
 const {customers:[c,d],restaurants:[store],riders:[a,b]}=await call('eval/actors',null,{
   riders:2,customers:2,restaurants:1,rider_capacity:1,near
 })
@@ -45,20 +46,32 @@ async function next(r) {
   }
   throw Error('No matching offer')
 }
-await Promise.all([ping(a),ping(b)])
-await status(store,'READY')
-const first=await next(a)
-assert.equal((await offers(b)).length,0)
-console.log('Ownership, idempotency, payment, replay and nearest rider passed. Waiting for expiry.')
-await sleep(30500)
-await accept(a,first,409)
-const second=await next(b)
-const results=await Promise.all(Array.from({length:5},()=>accept(b,second,null)))
-assert.deepEqual(results.sort(),[200,409,409,409,409])
-await status(b,'PICKED_UP')
-await status(b,'DELIVERED')
-const delivered=await call(path,c)
-assert.equal(delivered.rider_id,b.id)
-assert.equal(delivered.status,'DELIVERED')
-assert.equal(delivered.rider_location,null)
-console.log('Timeout, next rider, concurrent accepts, delivery and privacy passed.')
+const move = () => Promise.all([ping(a),ping(b)])
+try {
+  await move()
+  await status(store,'READY')
+  const first=await next(a)
+  assert.equal((await offers(b)).length,0)
+  console.log('Ownership, idempotency, payment, replay and nearest rider passed. Waiting for expiry.')
+  // Keep both riders online so the late rejection exercises the offer deadline.
+  const start=Date.now()
+  while (Date.now()-start<30500) {
+    await sleep(Math.min(5000,30500-(Date.now()-start)))
+    await move()
+  }
+  await accept(a,first,409)
+  const second=await next(b)
+  const results=await Promise.all(Array.from({length:5},()=>accept(b,second,null)))
+  assert.deepEqual(results.sort(),[200,409,409,409,409])
+  await status(b,'PICKED_UP')
+  await status(b,'DELIVERED')
+  const delivered=await call(path,c)
+  assert.equal(delivered.rider_id,b.id)
+  assert.equal(delivered.status,'DELIVERED')
+  assert.equal(delivered.rider_location,null)
+  console.log('Timeout, next rider, concurrent accepts, delivery and privacy passed.')
+} catch (error) {
+  // Do not leave a failed check competing for dispatch with other test orders.
+  await status(store,'CANCELLED',null).catch(() => {})
+  throw error
+}

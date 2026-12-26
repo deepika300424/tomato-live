@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-The [live evaluation API](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site) runs on a public Cloudflare Worker with D1. The Docker build remains runnable independently. Both expose the same REST and SSE contract, share [order rules](src/domain.js), [input schemas](src/schemas.js), route planning and support classification, and use database-side assignment guards.
+The [live evaluation API](https://api.tomato-live.workers.dev) runs on a public Cloudflare Worker with D1. The Docker build remains runnable independently. Both expose the same REST and SSE contract, share [order rules](src/domain.js), [input schemas](src/schemas.js), route planning and support classification, and use database-side assignment guards.
 
 ## Hosted Worker and D1
 

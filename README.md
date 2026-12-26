@@ -2,7 +2,7 @@
 
 [![API checks](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml/badge.svg)](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml)
 
-**Live API** · [https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site) · [Swagger UI](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/docs) · [Health](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/health)
+**Live API** · [https://api.tomato-live.workers.dev](https://api.tomato-live.workers.dev) · [Swagger UI](https://api.tomato-live.workers.dev/docs) · [Health](https://api.tomato-live.workers.dev/health)
 
 Tomato Live handles paid food orders, nearby rider dispatch and live delivery tracking. The public evaluation service runs as a Worker with a persistent D1 database. The Docker version runs Fastify with a dispatch thread and SQLite. Both use the same schemas, order rules, route planner, support classifier and tool names.
 
@@ -13,7 +13,7 @@ Open the live URL in a private browser window. The documentation, health check a
 From a clean checkout, this example runs a complete paid order and prints live tracking events. It requires Node.js 22.18+ and leaves a completed evaluation order on the server.
 
 ```sh
-BASE_URL=https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site npm run demo
+BASE_URL=https://api.tomato-live.workers.dev npm run demo
 ```
 
 [Architecture and data model](ARCHITECTURE.md) · [Environment template](.env.example) · [Test logins](#test-logins) · [Verification](#verification) · [AI usage log](#ai-usage-log)
@@ -71,7 +71,7 @@ All protected calls use `Authorization: Bearer <token>`. Send JSON with `Content
 
 ### Test logins
 
-Open [public Swagger UI](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/docs) or run locally with `ENABLE_EVAL=true` and open [local Swagger UI](http://127.0.0.1:3107/docs) and run `POST /api/eval/actors` without authentication. Use this body in **Try it out**.
+Open [public Swagger UI](https://api.tomato-live.workers.dev/docs) or run locally with `ENABLE_EVAL=true` and open [local Swagger UI](http://127.0.0.1:3107/docs) and run `POST /api/eval/actors` without authentication. Use this body in **Try it out**.
 
 ```json
 {"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}
@@ -80,7 +80,7 @@ Open [public Swagger UI](https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.
 The same request works from a terminal.
 
 ```sh
-curl -fsS https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/api/eval/actors \
+curl -fsS https://api.tomato-live.workers.dev/api/eval/actors \
   -H 'Content-Type: application/json' \
   -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
 ```
@@ -150,7 +150,7 @@ Cancellation releases pending or active slots. Delivered and cancelled orders ar
 
 ```sh
 curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" \
-  "https://tomato-live-dispatch.prajwal-chau-4460.chatgpt.site/api/orders/$ORDER_ID/track"
+  "https://api.tomato-live.workers.dev/api/orders/$ORDER_ID/track"
 ```
 
 Each SSE `update` contains a full JSON order snapshot. The stream sends an immediate snapshot, changes after committed writes and a refresh every 10 seconds. Reconnect for current state. Slow readers are disconnected. Terminal snapshots omit the rider location and close the stream. The ETA uses great-circle distance times 1.3, 6 m/s travel speed, 90 seconds per pickup and 30 seconds per handoff. An unassigned order or stale location has a null ETA. A delivered order has zero remaining seconds.
@@ -206,11 +206,11 @@ npx wrangler@4 dev --config wrangler.example.jsonc --local --port 8797
 
 To exercise a separate running server, set `BASE_URL=http://127.0.0.1:3107` for the simulator. Use a clean evaluation instance with the matching webhook secret. This mode creates persistent data and already-online riders may receive offers.
 
-The [public smoke test](edge/live-check.js) checks a 30-second offer timeout, fallback to a second rider and competing accepts. On an evaluation service you control, set `BASE_URL` and `WEBHOOK_SECRET`, then run `node edge/live-check.js`. This writes test records. The load figures above were measured locally.
+The [public smoke test](edge/live-check.js) checks a 30-second offer timeout, fallback to a second rider and competing accepts. It sends location updates throughout the wait to keep both riders online. On an evaluation service you control, set `BASE_URL` and `WEBHOOK_SECRET`, then run `node edge/live-check.js`. This writes test records. The load figures above were measured locally.
 
 ## Public deployment
 
-The [Worker source](edge/api.js) and [migration](edge/drizzle/0000_tomato.sql) use a Cloudflare D1 database bound as `DB`. Publishing is independent of GitHub CI. To create a separate evaluation deployment on a fresh Workers Free account, start from a clean checkout with Node.js 22.18+.
+The [Worker source](edge/api.js) and [migration](edge/drizzle/0000_tomato.sql) use a Cloudflare D1 database bound as `DB`. The live deployment uses the Worker name `api` on the `tomato-live.workers.dev` subdomain. The [example configuration](wrangler.example.jsonc) uses `tomato-live` as the Worker name for a new account. Publishing is independent of GitHub CI. To create a separate evaluation deployment on a fresh Workers Free account, start from a clean checkout with Node.js 22.18+.
 
 ```sh
 npm ci
@@ -265,5 +265,6 @@ After a deployment, use the provider-assigned HTTPS origin. In a private browser
 | 26 Dec 2026 | OpenAI Codex | Prepared this README, the architecture diagrams and deployment template. Checked the Git history for credentials, validated the Blueprint schema and verified the local documentation in a fresh browser session. |
 | 26 Dec 2026 | OpenAI Codex | Adapted the API for a public Worker with D1 storage, shared the order rules and support logic, added Worker checks, published the service and tested the public documentation, payments and live delivery flow. |
 | 27 Dec 2026 | OpenAI Codex | Added a Wrangler deployment template, checked Swagger assets and ran the delivery, offer timeout, concurrent acceptance and 300-order tests in the local Cloudflare runtime. |
+| 27 Dec 2026 | OpenAI Codex | Deployed the Worker and D1 schema to the project account, updated the live check to maintain rider pings, verified all 13 operations in a private browser window and tested a signed order, SSE, offer expiry and competing accepts on the published endpoint. |
 
 The running support endpoint uses the local classifier in [src/support.js](src/support.js). It requires no hosted AI account. Its recorded tool names are `getOrder`, `getTracking` and `classifyDelay`.
