@@ -69,7 +69,10 @@ function documentation(path) {
   }
   const name = path.slice(6)
   if (!['swagger-ui.css','swagger-ui-bundle.js'].includes(name)) return
-  const bytes = Uint8Array.from(atob(SWAGGER[name]), c => c.charCodeAt(0))
+  // Decode the bundled Swagger assets in native code on Workers.
+  const bytes = Uint8Array.fromBase64
+    ? Uint8Array.fromBase64(SWAGGER[name])
+    : Uint8Array.from(atob(SWAGGER[name]), c => c.charCodeAt(0))
   return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')), {
     headers:{'content-type':name.endsWith('.js')?'application/javascript':'text/css', 'cache-control':'public,max-age=86400'}
   })

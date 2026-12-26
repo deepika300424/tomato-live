@@ -194,13 +194,46 @@ The [simulator](scripts/simulate.js) creates and pays each order over HTTP. It c
 
 One local paced run completed all 300 deliveries and verified 300 streams in 113.69 seconds, with 2,300 location writes, no duplicate assignments and no capacity violations. The 95th percentile from READY to simulated acceptance was 491 ms. Travel is accelerated. Results depend on hardware, client polling and rider availability. The [CI logs](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml) show fresh measurements for each run.
 
+The same test against Wrangler's local Worker and D1 emulator completed 300 orders and verified 300 streams in 114.84 seconds. With 100 moving riders it recorded 2,300 pings, zero duplicate assignments and zero capacity violations. The 95th percentile from READY to simulated acceptance was 878 ms. These measurements exclude internet latency and hosted service quotas.
+
+To repeat that test with a fresh emulator, use the local `.env` from setup and run the following commands. Leave the server open and run `BASE_URL=http://127.0.0.1:8797 npm run soak` in another terminal.
+
+```sh
+npm run test:edge
+npx wrangler@4 d1 migrations apply DB --config wrangler.example.jsonc --local
+npx wrangler@4 dev --config wrangler.example.jsonc --local --port 8797
+```
+
 To exercise a separate running server, set `BASE_URL=http://127.0.0.1:3107` for the simulator. Use a clean evaluation instance with the matching webhook secret. This mode creates persistent data and already-online riders may receive offers.
 
 The [public smoke test](edge/live-check.js) checks a 30-second offer timeout, fallback to a second rider and competing accepts. On an evaluation service you control, set `BASE_URL` and `WEBHOOK_SECRET`, then run `node edge/live-check.js`. This writes test records. The load figures above were measured locally.
 
 ## Public deployment
 
-The [Worker source](edge/api.js) and [migration](edge/drizzle/0000_tomato.sql) are in this repository. Run `npm run build:edge` to generate `edge/out/worker/index.js` and `edge/out/drizzle/`. Deploy the module to a Workers-compatible runtime with a D1 binding named `DB`. Apply the migration once, set a private `JWT_SECRET`, and configure `ENABLE_EVAL` and `WEBHOOK_SECRET` as described below. The public service is published through Sites, independently of GitHub CI.
+The [Worker source](edge/api.js) and [migration](edge/drizzle/0000_tomato.sql) use a Cloudflare D1 database bound as `DB`. Publishing is independent of GitHub CI. To create a separate evaluation deployment on a fresh Workers Free account, start from a clean checkout with Node.js 22.18+.
+
+```sh
+npm ci
+npm run test:edge
+npx wrangler@4 login --scopes account:read user:read workers_scripts:write d1:write
+npx wrangler@4 d1 create tomato-live --location apac --no-update-config
+cp wrangler.example.jsonc wrangler.jsonc
+```
+
+Put the new database ID in `wrangler.jsonc`. Keep this file local. Use a unique Worker and database name if the account already has a project named `tomato-live`. The template enables the public test hook. The following first deployment generates a private signing key and passes it to Wrangler along with the public mock provider key. The shell removes the temporary file on exit.
+
+```sh
+npx wrangler@4 d1 migrations apply DB --remote
+(
+  set -eu
+  secrets_dir=$(mktemp -d)
+  trap 'rm -f "$secrets_dir/secrets.json" && rmdir "$secrets_dir"' EXIT
+  node -e 'console.log(JSON.stringify({JWT_SECRET:require("node:crypto").randomBytes(48).toString("hex"),WEBHOOK_SECRET:"whsec_aiopen_r2_test"}))' > "$secrets_dir/secrets.json"
+  npx wrangler@4 deploy --secrets-file "$secrets_dir/secrets.json"
+)
+```
+
+For subsequent releases, run `npm run test:edge`, `npx wrangler@4 d1 migrations apply DB --remote` and `npx wrangler@4 deploy` without the secrets file. This preserves the existing signing key. Verify the printed HTTPS origin with `/health`, `/docs` and `BASE_URL=https://YOUR_WORKER_HOST npm run demo`. Stay within the [Workers](https://developers.cloudflare.com/workers/platform/limits/) and [D1](https://developers.cloudflare.com/d1/platform/pricing/) free quotas. Run the full simulator locally.
 
 The hosted stream reads persisted snapshots and a short lifecycle history. Each SSE connection closes after 40 reads or when the order finishes. Reconnect to get current state on a long delivery. The durable dispatch queue is drained by background tasks on activity, including rider pings and offer polls. If the whole service is idle, the next activity resumes pending work. Expired offers cannot be accepted during this gap.
 
@@ -231,5 +264,6 @@ After a deployment, use the provider-assigned HTTPS origin. In a private browser
 | 26 Dec 2026 | OpenAI Codex | Reviewed the implementation, reproduced errors and changed actor validation, item identity, payment handling, rider freshness and stream handling. Added multi-connection race tests, real-time deadline checks, the paced simulator and CI jobs. |
 | 26 Dec 2026 | OpenAI Codex | Prepared this README, the architecture diagrams and deployment template. Checked the Git history for credentials, validated the Blueprint schema and verified the local documentation in a fresh browser session. |
 | 26 Dec 2026 | OpenAI Codex | Adapted the API for a public Worker with D1 storage, shared the order rules and support logic, added Worker checks, published the service and tested the public documentation, payments and live delivery flow. |
+| 27 Dec 2026 | OpenAI Codex | Added a Wrangler deployment template, checked Swagger assets and ran the delivery, offer timeout, concurrent acceptance and 300-order tests in the local Cloudflare runtime. |
 
 The running support endpoint uses the local classifier in [src/support.js](src/support.js). It requires no hosted AI account. Its recorded tool names are `getOrder`, `getTracking` and `classifyDelay`.

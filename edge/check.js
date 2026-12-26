@@ -38,6 +38,11 @@ const env = {
 }
 const tasks=[]
 const ctx={waitUntil(promise){tasks.push(promise)}}
+for (const file of ['swagger-ui.css', 'swagger-ui-bundle.js']) {
+  const res = await worker.fetch(new Request('https://example.test/docs/' + file), env, ctx)
+  assert.equal(res.status, 200)
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), readFileSync('node_modules/@fastify/swagger-ui/static/' + file))
+}
 async function api(path, actor, body, expected=200, headers={}) {
   const req = new Request('https://example.test/api/'+path, {
     method:body===undefined?'GET':'POST',headers:{

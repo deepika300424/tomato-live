@@ -8,3 +8,6 @@ coverage/
 
 .site-tomato/
 edge/out/
+.wrangler/
+wrangler.jsonc
+.dev.vars*
