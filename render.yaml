@@ -1,0 +1,27 @@
+# Optional evaluation deployment. Applying this Blueprint creates billable resources.
+services:
+  - type: web
+    name: tomato-live
+    runtime: docker
+    plan: 0.5c-512mb
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    disk:
+      name: tomato-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "3107"
+      - key: DB_PATH
+        value: /data/tomato.db
+      - key: ENABLE_EVAL
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        sync: false

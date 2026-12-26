@@ -4,6 +4,23 @@
 
 A backend for paid food orders, nearby rider dispatch and live delivery tracking. One Node.js service runs Fastify, an independent dispatch worker thread and an SSE gateway. SQLite stores orders, the durable dispatch queue and the latest rider positions on one local volume.
 
+[Architecture and data model](ARCHITECTURE.md) · [Environment template](.env.example) · [Test logins](#test-logins) · [Verification](#verification) · [AI usage log](#ai-usage-log)
+
+## Feature status
+
+| Area | Status | How to verify |
+|---|---|---|
+| M1 Authentication | Implemented | Four JWT roles, resource ownership, schema validation and uniform errors |
+| M2 Order lifecycle | Implemented | Scoped idempotency keys, guarded transitions and cancellation rules |
+| M3 Location ingestion | Implemented | Latest rider position, R*Tree search and 60-second freshness cutoff |
+| M4 Asynchronous dispatch | Implemented | Persistent queue, nearest eligible rider, timed offers and transactional capacity holds |
+| M5 Tracking | Implemented | Authenticated SSE snapshots, movement and route-based ETA |
+| M6 Payments | Implemented for the mock provider | Signed raw body, timestamp, amount and replay checks |
+| M7 Support | Implemented for English tracking and delay questions | Local intent classifier, authorized tool calls and an admin delay report |
+| G1 and G2 | Implemented | Concurrency tests and a simulator with 200 orders and 100 moving riders |
+| Bonuses | Implemented | Combined stops, surge radius and rate limiting |
+| Deployment | Local Docker verified | Optional hosting template provided. No public service is configured by this repository alone. |
+
 ## Run locally
 
 Use Docker Compose or Node.js 22.18+ with the built-in SQLite module. The following setup is for a fresh checkout. Keep your existing `.env` if one is already configured.
@@ -40,17 +57,34 @@ All protected calls use `Authorization: Bearer <token>`. Send JSON with `Content
 {"error":{"code":"PAYMENT_REQUIRED","message":"Awaiting payment"}}
 ```
 
-### Identities and coordinates
+### Test logins
 
-With `ENABLE_EVAL=true`, call `POST /api/eval/actors` without a token.
+With `ENABLE_EVAL=true`, open [Swagger UI](http://127.0.0.1:3107/docs) and run `POST /api/eval/actors` without authentication. Use this body in **Try it out**.
 
 ```json
 {"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}
 ```
 
+The same request works from a terminal.
+
+```sh
+curl -fsS http://127.0.0.1:3107/api/eval/actors \
+  -H 'Content-Type: application/json' \
+  -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
+```
+
+Use **Authorize** in Swagger UI and paste the raw token for the current role. Switch tokens when changing roles. In HTTP clients include the `Bearer` prefix. No shared passwords or permanent test tokens are needed.
+
+| Role | Credential source | First action |
+|---|---|---|
+| Customer | `customers[0].token` | Create an order using `restaurants[0].id` and an idempotency key |
+| Restaurant | `restaurants[0].token` | Accept its paid order, then mark it READY |
+| Rider | `riders[0].token` | Ping using `riders[0].id`, then poll offers for the same ID |
+| Admin | Operator command below | Inspect `GET /api/admin/delays` |
+
 Each array in the response contains objects with `id` and a 24-hour JWT `token`. Riders also have `capacity`. The first restaurant is at the reference point. Customers default to about 1.1 km away. Riders start offline until they ping. Coordinates are numeric decimal degrees.
 
-For non-evaluation use, a trusted operator can provision any of the four roles. This command uses the server's database and JWT secret. Keep its output private.
+A trusted operator can provision any of the four roles, including the admin excluded from the public evaluation endpoint. This command uses the server's database and JWT secret. Keep its output private.
 
 ```sh
 docker compose exec api npm run provision -- admin 12.97 77.59
@@ -125,12 +159,9 @@ Reasons include pending payment, restaurant confirmation, preparation, pending d
 
 ## Dispatch guarantees and scaling
 
-- **Durable handoff.** The READY transaction also inserts a due job. The HTTP handler never searches for a rider. A worker on its own database connection polls every 75 ms and retries unmatched orders after a second. The durable job doubles as the offer timeout. A restart resumes outstanding work. If a write lock outlasts the SQLite wait period, the API returns 503 with `Retry-After` and the worker retries its uncommitted job.
-- **Race safety.** Each worker gets a SQLite write lock with `BEGIN IMMEDIATE` before selecting a due job and checking availability. A unique partial index allows one pending or active offer per order. A database trigger limits pending plus active offers to rider capacity. Accepting converts a reserved slot to active and records the rider in the same transaction. A trigger prevents reassignment. Delivery and cancellation release slots.
-- **Late accepts.** The accept transaction reads the clock after acquiring the lock. A closed or expired offer returns 409 even before the worker sweeps it. The worker expires the old hold and tries untried riders by distance, then rotates through previous candidates. The worker checks each pending offer at the earlier of its deadline and the rider's 60-second silence cutoff. A fresh ping can keep the rider online but cannot extend the offer. If the rider has gone offline, the worker releases the hold and offers the order again.
-- **Locations.** A ping overwrites one rider row and updates its SQLite R*Tree point in the same statement. Storage for positions scales with rider count. A bounding-box query narrows the candidates before exact Haversine distance and capacity checks. Server receipt time determines freshness. At 60 seconds a silent rider becomes ineligible. Existing assignments stay attached to avoid duplicate pickups.
-- **Surge and limits.** With 20 or more queued orders lacking a pending offer the search radius expands from 5 km to 8 km. Per-route limits use the authenticated actor or the source IP for public endpoints. For example, a rider can send 120 pings per minute and a customer can make 60 support requests per minute. Excess requests get 429.
-- **Operating limits.** Deploy one API instance with a durable local disk. WAL allows concurrent readers, with serialized writes. SSE subscriptions and rate counters live in the API process. For multiple API hosts, move assignment transactions and the queue to a shared transactional database, use a shared geospatial store and fan out committed events through a broker. Expired offer history and completed orders need a retention policy for long-running use.
+The READY update and dispatch job commit together. A separate worker chooses the nearest eligible rider. A pending offer reserves capacity before acceptance. The database permits just one live offer per order. Acceptance checks the deadline inside the transaction, so a late accept returns 409 even if the worker has yet to expire the record.
+
+See [the architecture walkthrough](ARCHITECTURE.md#dispatch-and-race-safety) for the exact transaction boundaries, retry behavior and offline handling. The current design uses one API host and a persistent SQLite volume.
 
 ## Verification
 
@@ -163,3 +194,20 @@ To exercise a separate running server, set `BASE_URL=http://127.0.0.1:3107` for 
 | `DB_PATH` | SQLite file on local persistent storage. |
 
 For a hosted evaluation, mount a writable volume at `/data` for the container's node user, set the variables above and proxy HTTPS to port 3107 with SSE buffering disabled. Keep the test webhook secret and actor hook confined to evaluation. Before handling real orders, disable the hook and replace the public payment secret.
+
+
+### Optional hosted evaluation
+
+[render.yaml](render.yaml) is an optional [Render Blueprint](https://render.com/docs/blueprint-spec) for a Docker web service in Singapore with a 1 GB disk mounted at `/data`. Applying it creates [billable resources](https://render.com/pricing). The template generates a JWT signing key, disables automatic service deploys and prompts for `WEBHOOK_SECRET`. For evaluation only, enter the public mock value specified in the payment section. Keep the service at one instance and preserve the volume across restarts.
+
+After a deployment, use the provider-assigned HTTPS origin. In a private browser session, verify that `/` opens Swagger UI, `/health` returns `{"ok":true}`, and the evaluation hook returns fresh tokens. From the checkout, set `BASE_URL` to that origin and run `npm run demo` with the matching mock webhook key. The demo creates a real test record. Keep hosting and storage active for the full evaluation period.
+
+## AI usage log
+
+| Date | Tool | Contribution and checks |
+|---|---|---|
+| 26 Dec 2026 | OpenAI Codex | Generated the backend from the supplied brief in an empty workspace, including the Fastify routes, SQLite schema, dispatch worker, tracking gateway, support classifier, simulator, tests and Docker setup. Ran the integration suite, the delivery demo and load simulations. |
+| 26 Dec 2026 | OpenAI Codex | Reviewed the implementation, reproduced errors and changed actor validation, item identity, payment handling, rider freshness and stream handling. Added multi-connection race tests, real-time deadline checks, the paced simulator and CI jobs. |
+| 26 Dec 2026 | OpenAI Codex | Prepared this README, the architecture diagrams and deployment template. Checked the Git history for credentials, validated the Blueprint schema and verified the local documentation in a fresh browser session. |
+
+The running support endpoint uses the local classifier in [src/support.js](src/support.js). It requires no hosted AI account. Its recorded tool names are `getOrder`, `getTracking` and `classifyDelay`.

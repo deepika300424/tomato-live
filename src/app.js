@@ -84,6 +84,7 @@ export async function build({ path, jwtSecret, webhookSecret, enableEval = false
   })
   app.setErrorHandler(handleError)
   app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Route not found' } }))
+  app.get('/', { schema: { hide: true } }, async (_req, reply) => reply.redirect('/docs'))
   app.get('/health', async (_req, reply) => reply.code(healthy ? 200 : 503).send({ ok: healthy }))
 
   function endpoint(method, url, roles, summary, schema, handler, max = 1200) {

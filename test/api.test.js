@@ -517,3 +517,21 @@ test('writer contention returns a retryable error and leaves the idempotency key
   const order = await create('busy-key', 201)
   assert.equal((await create('busy-key', 200)).id, order.id)
 })
+
+test('a fresh visitor can open the API docs and find all required operations', async t => {
+  const { url } = await fixture(t, { worker: false })
+  const docs = await fetch(url)
+  assert.equal(docs.status, 200)
+  assert.match(docs.url, /\/docs\/?$/)
+  assert.match(await docs.text(), /swagger-ui/i)
+  const api = await (await fetch(url + '/docs/json')).json()
+  for (const endpoint of [
+    'post /api/orders', 'post /api/orders/{id}/status', 'get /api/orders/{id}',
+    'get /api/orders/{id}/track', 'post /api/riders/{id}/location',
+    'post /api/riders/{id}/offers/{offerId}/accept', 'get /api/riders/{id}/offers',
+    'post /api/payments/webhook', 'post /api/eval/actors', 'post /api/support/ask'
+  ]) {
+    const [method, path] = endpoint.split(' ')
+    assert.ok(api.paths[path]?.[method], endpoint)
+  }
+})
