@@ -1,0 +1,15 @@
+name: tomato-live
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-3107}:3107"
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET in .env}
+      ENABLE_EVAL: ${ENABLE_EVAL:-false}
+    volumes:
+      - tomato-data:/data
+volumes:
+  tomato-data:
