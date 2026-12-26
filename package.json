@@ -11,7 +11,9 @@
     "test": "node --test",
     "simulate": "node --env-file-if-exists=.env scripts/simulate.js",
     "provision": "node --env-file-if-exists=.env scripts/provision.js",
-    "demo": "node --env-file-if-exists=.env scripts/demo.js"
+    "demo": "node --env-file-if-exists=.env scripts/demo.js",
+    "soak": "node --env-file-if-exists=.env scripts/simulate.js 300 --paced",
+    "timers": "TEST_REAL_TIMERS=1 node --test --test-name-pattern=\"wall clock\" test/api.test.js"
   },
   "dependencies": {
     "@fastify/jwt": "^10.2.10",

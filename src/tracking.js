@@ -47,6 +47,7 @@ export function trackingHub(sql, orders) {
     const streams = clients.get(id)
     if (!streams) return
     const data = snapshot(sql, orders.find(id))
+    const terminal = ['CANCELLED', 'DELIVERED'].includes(data.status)
     const frame = 'event: update\ndata: ' + JSON.stringify(data) + '\n\n'
     for (const stream of only ? [only] : streams) {
       if (stream.writableEnded || stream.destroyed) continue
@@ -54,8 +55,11 @@ export function trackingHub(sql, orders) {
         stream.end()
         continue
       }
-      if (!stream.write(frame)) stream.destroy()
-      if (['CANCELLED', 'DELIVERED'].includes(data.status)) stream.end()
+      // A single valid order can exceed the socket high-water mark.
+      // Bound the queued bytes per reader and allow a large frame to flush.
+      if (stream.writableLength >= 128 * 1024) stream.destroy()
+      else if (terminal) stream.end(frame)
+      else stream.write(frame)
     }
   }
   function riderChanged(rider) {

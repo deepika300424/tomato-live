@@ -16,11 +16,12 @@ const item = {
     name: string(), item_id: string(), quantity: integer(1, 1000), price: integer(), unit_price: integer()
   }, ['quantity']),
   allOf: [
-    { oneOf: [{ required: ['name'] }, { required: ['item_id'] }] },
+    { anyOf: [{ required: ['name'] }, { required: ['item_id'] }] },
     { oneOf: [{ required: ['price'] }, { required: ['unit_price'] }] }
   ]
 }
 export const createOrder = {
+  examples: [{ restaurant_id: 'replace-with-restaurant-id', items: [{ name: 'Lunch', quantity: 1, price: 15900 }] }],
   ...object({
     restaurant_id: string(), items: { type: 'array', minItems: 1, maxItems: 100, items: item },
     total: integer(), delivery_location: point, dropoff: point
@@ -37,15 +38,6 @@ export const payment = object({
 })
 export const support = object({ question: string(500), order_id: string() }, ['question'])
 export const id = string()
-export const orderResponse = {
-  type: 'object', additionalProperties: true, required: ['id', 'status', 'total'],
-  properties: {
-    id, status: string(), total: integer(), paid: { type: 'boolean' },
-    rider_id: { type: 'string', nullable: true }, eta_seconds: { type: 'integer', nullable: true },
-    rider_location: { type: 'object', nullable: true, additionalProperties: true }
-  }
-}
-
 const array = items => ({ type: 'array', items })
 const actor = { id, token: { type: 'string' } }
 export const actorsResponse = object({
@@ -62,6 +54,17 @@ export const routeResponse = object({
   }))
 })
 export const locationResponse = object({ ...point.properties, timestamp: { type: 'integer' } })
+export const orderResponse = object({
+  id, customer_id: id, restaurant_id: id, rider_id: { ...id, nullable: true },
+  status: { type: 'string', enum: ['PLACED', ...status.properties.status.enum] },
+  total: integer(), items: array(object({
+    item_id: id, name: string(), quantity: integer(), price: integer()
+  }, ['quantity', 'price'])),
+  delivery_location: point, paid: { type: 'boolean' }, paid_at: { type: 'integer', nullable: true },
+  created_at: { type: 'integer' }, updated_at: { type: 'integer' },
+  rider_location: { ...locationResponse, nullable: true }, rider_online: { type: 'boolean' },
+  eta_seconds: { type: 'integer', nullable: true }
+})
 export const paymentResponse = object({ received: { type: 'boolean' }, order_id: id })
 export const supportResponse = object({
   answer: { type: 'string' }, intent: string(), order_id: id, status: string(), delay_reason: string(),
@@ -69,3 +72,6 @@ export const supportResponse = object({
   tool_calls: array(string())
 })
 export const errorResponse = object({ error: object({ code: { type: 'string' }, message: { type: 'string' } }) })
+export const delayReport = object({
+  orders: array(object({ order_id: id, status: string(), delay_reason: string(), age_seconds: integer(0) }))
+})

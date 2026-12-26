@@ -1,5 +1,7 @@
 # Tomato Live
 
+[![API checks](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml/badge.svg)](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml)
+
 A backend for paid food orders, nearby rider dispatch and live delivery tracking. One Node.js service runs Fastify, an independent dispatch worker thread and an SSE gateway. SQLite stores orders, the durable dispatch queue and the latest rider positions on one local volume.
 
 ## Run locally
@@ -69,6 +71,8 @@ npm run provision -- rider 12.97 77.59 2
 }
 ```
 
+Each line requires `quantity`, at least one of `item_id` and `name`, and exactly one of `price` and `unit_price`. The response preserves the item identifier separately from the display name. Supply `delivery_location` or its alias `dropoff` to override the customer's default point.
+
 The response includes `id`, `status`, `total`, `paid`, `rider_id`, `rider_location`, `rider_online` and `eta_seconds`. Creation returns 201. Reusing the key and equivalent input for the same customer returns the same order with 200. A changed payload returns 409. An explicit total must equal the sum of line items when present. This mock checkout accepts supplied prices. A real checkout would resolve prices from a trusted menu.
 
 3. Send the provider event without JWT to `POST /api/payments/webhook`.
@@ -115,29 +119,38 @@ Send `POST /api/support/ask` as the owning customer or an admin.
 
 A local multinomial Naive Bayes classifier recognizes tracking and delay questions, including “Where is my order?”. The support service calls `getOrder` with ownership checks, `getTracking` for live data and `classifyDelay` for an operational reason. It returns the answer, intent, order ID, recorded status, ETA, last rider location, delay reason and tool names. Customers may omit the ID to use their latest order. Admins must specify one.
 
+For operations, `GET /api/admin/delays` lists the 100 least recently updated open orders with `order_id`, `status`, `delay_reason` and `age_seconds` since the last order update. Rider pings do not reset the order age. Only an admin token can read this report.
+
 Reasons include pending payment, restaurant confirmation, preparation, pending dispatch or offer, awaiting pickup, stale location, in transit and closed. They describe observable stages. The service has no traffic data or promised deadline and cannot attribute a delay to an unobserved cause. This small English intent model works offline and has limited coverage beyond those questions.
 
 ## Dispatch guarantees and scaling
 
-- **Durable handoff.** The READY transaction also inserts a due job. The HTTP handler never searches for a rider. A worker on its own database connection polls every 75 ms and retries unmatched orders after a second. The durable job doubles as the offer timeout. A restart resumes outstanding work.
+- **Durable handoff.** The READY transaction also inserts a due job. The HTTP handler never searches for a rider. A worker on its own database connection polls every 75 ms and retries unmatched orders after a second. The durable job doubles as the offer timeout. A restart resumes outstanding work. If a write lock outlasts the SQLite wait period, the API returns 503 with `Retry-After` and the worker retries its uncommitted job.
 - **Race safety.** Each worker gets a SQLite write lock with `BEGIN IMMEDIATE` before selecting a due job and checking availability. A unique partial index allows one pending or active offer per order. A database trigger limits pending plus active offers to rider capacity. Accepting converts a reserved slot to active and records the rider in the same transaction. A trigger prevents reassignment. Delivery and cancellation release slots.
-- **Late accepts.** The accept transaction reads the clock after acquiring the lock. A closed or expired offer returns 409 even before the worker sweeps it. The worker expires the old hold and tries untried riders by distance, then rotates through previous candidates. An offline rider must ping again to accept an unexpired offer.
+- **Late accepts.** The accept transaction reads the clock after acquiring the lock. A closed or expired offer returns 409 even before the worker sweeps it. The worker expires the old hold and tries untried riders by distance, then rotates through previous candidates. The worker checks each pending offer at the earlier of its deadline and the rider's 60-second silence cutoff. A fresh ping can keep the rider online but cannot extend the offer. If the rider has gone offline, the worker releases the hold and offers the order again.
 - **Locations.** A ping overwrites one rider row and updates its SQLite R*Tree point in the same statement. Storage for positions scales with rider count. A bounding-box query narrows the candidates before exact Haversine distance and capacity checks. Server receipt time determines freshness. At 60 seconds a silent rider becomes ineligible. Existing assignments stay attached to avoid duplicate pickups.
-- **Surge and limits.** With 20 or more due jobs the search radius expands from 5 km to 8 km. Per-route limits use the authenticated actor or the source IP for public endpoints. For example, a rider can send 120 pings per minute and a customer can make 60 support requests per minute. Excess requests get 429.
+- **Surge and limits.** With 20 or more queued orders lacking a pending offer the search radius expands from 5 km to 8 km. Per-route limits use the authenticated actor or the source IP for public endpoints. For example, a rider can send 120 pings per minute and a customer can make 60 support requests per minute. Excess requests get 429.
 - **Operating limits.** Deploy one API instance with a durable local disk. WAL allows concurrent readers, with serialized writes. SSE subscriptions and rate counters live in the API process. For multiple API hosts, move assignment transactions and the queue to a shared transactional database, use a shared geospatial store and fan out committed events through a broker. Expired offer history and completed orders need a retention policy for long-running use.
 
 ## Verification
 
-```sh
-npm ci
-npm test
-npm run simulate
-npm run simulate -- 300
-```
+Run `npm ci` on the host first. The checks use temporary databases and local HTTP listeners by default. The server from the quick start can stay running.
 
-The integration tests use real loopback HTTP, isolated SQLite files, four competing worker threads, concurrent accepts, signed raw webhooks and a real SSE reader. Tests also cover cancellation, offline filtering, timeouts, idempotency, admin access, surge and rate limiting.
+| Command | What it verifies |
+|---|---|
+| `npm test` | API contract, permissions, payment replay, order transitions, geo search, restart recovery, streaming, support and concurrency |
+| `npm run timers` | Real elapsed 30-second offer expiry, late rejection, reassignment, 60-second offline cutoff and recovery |
+| `npm run simulate` | Burst of 200 orders with 100 moving riders |
+| `npm run simulate -- 300` | Over-capacity burst that requires freeing and reusing rider slots |
+| `npm run soak` | 300 orders over 105 seconds with 100 moving riders and one authenticated SSE stream per order, with a 120-second deadline |
 
-The simulator starts an isolated evaluation server by default. It provisions 100 moving riders and 200 orders, pays each order, polls and accepts offers, exercises batched capacity, delivers and verifies each final assignment. It fails on duplicate assignments, excess load or a two-minute timeout. Set `BASE_URL=http://127.0.0.1:3107` to target a clean running evaluation instance instead. This creates persistent evaluation records. The script accelerates trip times and measures API throughput during a short burst.
+The [integration suite](test/api.test.js) races four dispatch workers on one queue and eight separate database connections on one acceptance. It checks that the winning rider owns the only active offer and that the other seven attempts fail. A separate payment race submits 20 requests against one order. Restart checks reopen the same database before and after dispatch.
+
+The [simulator](scripts/simulate.js) creates and pays each order over HTTP. It checks assignment uniqueness, rider capacity and the final stored rider for every delivery. The paced run also checks all five statuses in order, live movement after pickup, positive ETAs while travelling and a final zero ETA without location. It reports median, 95th percentile and maximum time from READY to acceptance, including rider polling time.
+
+One local paced run completed all 300 deliveries and verified 300 streams in 113.69 seconds, with 2,300 location writes, no duplicate assignments and no capacity violations. The 95th percentile from READY to simulated acceptance was 491 ms. Travel is accelerated. Results depend on hardware, client polling and rider availability. The [CI logs](https://github.com/deepika300424/tomato-live/actions/workflows/test.yml) show fresh measurements for each run.
+
+To exercise a separate running server, set `BASE_URL=http://127.0.0.1:3107` for the simulator. Use a clean evaluation instance with the matching webhook secret. This mode creates persistent data and already-online riders may receive offers.
 
 ## Deployment settings
 

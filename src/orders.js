@@ -29,7 +29,8 @@ export function orderService({ sql, transaction }) {
 
   function create(customer, key, body) {
     const items = (body.items ?? []).map(i => ({
-      name: i.name ?? i.item_id, quantity: i.quantity, price: i.price ?? i.unit_price
+      ...(i.item_id && { item_id: i.item_id }), ...(i.name && { name: i.name }),
+      quantity: i.quantity, price: i.price ?? i.unit_price
     }))
     const subtotal = items.reduce((sum, i) => sum + i.quantity * i.price, 0)
     const amount = body.total ?? subtotal

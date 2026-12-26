@@ -14,7 +14,7 @@ export function nearest(sql, restaurant, orderId, radius, now) {
   const west = restaurant.lng - dx
   const east = restaurant.lng + dx
   // At the date line widen the longitude range, then apply exact distance.
-  const rows = sql(`SELECT a.id,a.lat,a.lng,
+  const rows = sql(`SELECT a.id,a.lat,a.lng,a.seen,
     (SELECT max(expires) FROM offers WHERE rider_id=a.id AND order_id=?) AS last_try
     FROM geo g CROSS JOIN actors a ON a.pk=g.pk
     WHERE g.south<=? AND g.north>=? AND g.west<=? AND g.east>=?

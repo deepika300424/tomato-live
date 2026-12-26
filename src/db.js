@@ -2,6 +2,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+// Extended SQLite result codes retain the primary code in the low byte.
+export const isBusy = error => error.code === 'ERR_SQLITE_ERROR' && (error.errcode & 255) === 5
+
 export function connect(path) {
   mkdirSync(dirname(path), { recursive: true })
   const db = new DatabaseSync(path)

@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS orders (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS rider_work ON orders(rider_id,status);
 CREATE INDEX IF NOT EXISTS customer_orders ON orders(customer_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS open_order_age ON orders(updated_at,id)
+  WHERE status IN ('PLACED','ACCEPTED','READY','PICKED_UP');
 CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY, order_id TEXT UNIQUE NOT NULL REFERENCES orders(id),
   amount INTEGER NOT NULL, received_at INTEGER NOT NULL
